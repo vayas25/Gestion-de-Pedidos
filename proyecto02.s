@@ -1,5 +1,5 @@
-# proyecto02.s - Version 1.01: documentacion de formatos MIPS y datapath
-# Cambio realizado: solo se agregan los comentarios.
+# proyecto02.s - Version 1.02: documentacion de formatos MIPS, datapath y localidad/cache
+# Cambio realizado: solo se agregan los comentarios (el codigo no cambia).
 #
 # Objetivo: identificar formatos R, I y J, registros usados, efecto en el estado
 # del procesador, componentes del datapath y dependencias relevantes.
@@ -69,6 +69,57 @@
 #   (escritura/lectura).
 # - beq depende de $t9; sw depende de $t0.
 # - beq y j generan hazards de control.
+#
+# ---------------------------------------------------------------------------
+# Version 1.02: localidad de acceso y memoria cache
+# ---------------------------------------------------------------------------
+# Supuestos: segmento de texto desde 0x00400000, una palabra de 4 bytes por
+# instruccion (la y li cuentan como una); segmento de datos desde 0x10010000.
+# Direcciones base (se ven en Mipsy): $s3=0x10010000, $s4=0x10010014,
+# $s5=0x10010028. Camino ejecutado: 20 instrucciones (beq no salta porque
+# $t9 = 72). j FIN salta las 2 instrucciones de CERO.
+#
+# 1) Instrucciones que acceden a la memoria de datos (direccion efectiva)
+#    I4  lw $t1, 0($s3)  lectura  EA = $s3 + 0 = 0x10010000  (productos = 18)
+#    I13 lw $t8, 0($s4)  lectura  EA = $s4 + 0 = 0x10010014  (pedidos   = 30)
+#    I17 sw $t0, 0($s5)  escritura EA = $s5 + 0 = 0x10010028 (estado    = 202)
+#    Las otras 17 instrucciones solo acceden a la memoria de instrucciones
+#    (1 lectura en IF cada una): 0x00400000 a 0x00400044 (I1 a I18) y
+#    0x00400050, 0x00400054 (I19 e I20).
+#
+# 2) Registros usados repetidamente (lecturas / escrituras)
+#    $t2: 6/1   $t1: 5/2   $t3: 3/1   $zero: 3/0
+#    $s3, $s4, $s5, $t0, $t6, $t7, $t9, $v0: 1/1 cada uno
+#    $t5: 0/2 (nunca se lee)   $t4 y $t8: 0/1 (nunca se leen)
+#
+# 3) Patrones de acceso y localidad
+#    Banco de registros (no es memoria cache; sin etiquetas ni fallos):
+#      - Temporal: $t2 se escribe en I5 y se lee hasta I12; $t1 se lee en I5,
+#        I6 e I7 antes de reescribirse en I8; $t3 se lee en I9, I11 e I12.
+#      - $zero es un operando fijo (I8, I15, I16).
+#    Memoria de instrucciones:
+#      - Espacial fuerte: el PC avanza de 4 en 4 (acceso secuencial).
+#      - Temporal nula: no hay ciclos, cada direccion se lee una sola vez.
+#    Memoria de datos:
+#      - Espacial moderada: las 3 variables estan contiguas (44 bytes) y
+#        caben en un bloque de 64 B.
+#      - Temporal nula: cada direccion se accede una sola vez.
+#
+# 4) Cache (23 referencias: 20 de instrucciones + 3 de datos, LRU, inicia vacia)
+#    Unificada, bloque de 16 B, aciertos/fallos:
+#      Cache      Directo   2 vias    Asociativa total
+#      32 B (2 lineas)    12/11     14/9      14/9
+#      64 B (4 lineas)    14/9      14/9      14/9
+#    Unificada de 32 B con bloque de 8 B (4 lineas): directo 9/14,
+#      2 vias 10/13, asociativa total 10/13.
+#    En la cache de 32 B / 16 B el mapeo directo falla en I14 e I18 por
+#    conflicto: los datos de I13 e I17 caen en la misma linea que el bloque de
+#    instrucciones en ejecucion. Los mapeos asociativos evitan esos fallos.
+#    Todos los fallos de la cache de 64 B son compulsorios.
+#    Efecto del tamano de bloque (caches separadas, sin conflictos):
+#      bloque   4 B   8 B   16 B   32 B   64 B
+#      instr.   0 %   50 %  70 %   85 %   90 %    (aciertos)
+#      datos    0 %   0 %   0 %    33 %    67 %    (aciertos)
 
 .data
 productos:    .word 18
